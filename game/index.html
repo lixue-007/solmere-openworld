@@ -1,0 +1,323 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SOLMERE — Isle of the Long Light</title>
+<style>html,body{margin:0;height:100%;background:#0b2233;overflow:hidden;font-family:Georgia,'Times New Roman',serif}canvas{display:block;width:100vw;height:100vh}</style></head>
+<body><canvas id="c" width="1600" height="900"></canvas><script>
+"use strict";
+const cv=document.getElementById('c'),x=cv.getContext('2d'),W=1600,H=900;
+const WORLD={w:3600,h:2600};
+// deterministic rng
+let seed=20261224; const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+const rr=(a,b)=>a+rnd()*(b-a), pick=a=>a[Math.floor(rnd()*a.length)];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+// ---- world layout ----
+const roads=[ // polylines
+ [[300,2050],[900,2050],[1500,1900],[2100,1900],[2750,1650],[3250,1200]],
+ [[900,2050],[950,1500],[1100,950],[1500,600],[2100,500],[2750,650],[3250,1200]],
+ [[1500,1900],[1650,1300],[2100,1050],[2750,1650]],
+ [[1100,950],[1650,1300],[2100,1900]],
+ [[300,2050],[450,1400],[700,900],[1100,950]],
+ [[2100,500],[2250,1050],[2100,1900]],
+];
+const districts=[
+ {name:"PORT SOLMERE",x:760,y:1980,r:430,c:"#e8b04b"},
+ {name:"OLD TOWN",x:1250,y:1080,r:400,c:"#d96f4e"},
+ {name:"PINE HILLS",x:760,y:620,r:430,c:"#4e9a6a"},
+ {name:"SOLAR FIELDS",x:2350,y:820,r:460,c:"#3f7fbf"},
+ {name:"LIGHTHOUSE POINT",x:3120,y:1180,r:380,c:"#9a6ac8"},
+ {name:"EMBER QUARRY",x:2450,y:2050,r:400,c:"#b8552f"},
+];
+const landmarks=[
+ {name:"Harbour Crane",x:520,y:2150,k:"crane"},{name:"Fish Market",x:980,y:1920,k:"market"},
+ {name:"Clock Tower",x:1280,y:1020,k:"tower"},{name:"Old Town Hall",x:1420,y:1180,k:"hall"},
+ {name:"Windmill",x:700,y:560,k:"mill"},{name:"Pine Lookout",x:520,y:420,k:"look"},
+ {name:"Solar Array",x:2350,y:760,k:"solar"},{name:"Radio Mast",x:2620,y:560,k:"mast"},
+ {name:"Solmere Lighthouse",x:3220,y:1080,k:"light"},{name:"Quarry Crane",x:2480,y:1980,k:"crane"},
+ {name:"Ferry Pier",x:360,y:2250,k:"pier"},{name:"Botanic Dome",x:1850,y:1450,k:"dome"},
+];
+const quests=[
+ {from:"Fish Market",to:"Clock Tower",item:"a crate of dawn-caught silverfish",pay:40},
+ {from:"Clock Tower",to:"Windmill",item:"the miller's brass gear",pay:55},
+ {from:"Windmill",to:"Solar Array",item:"a sack of pine resin",pay:70},
+ {from:"Solar Array",to:"Solmere Lighthouse",item:"a charged lighthouse cell",pay:95},
+ {from:"Solmere Lighthouse",to:"Ferry Pier",item:"the keeper's sealed logbook",pay:130},
+];
+const lm=n=>landmarks.find(l=>l.name===n);
+// scenery
+const trees=[],houses=[],rocks=[],shards=[],lamps=[];
+for(let i=0;i<900;i++){const px=rr(120,WORLD.w-120),py=rr(120,WORLD.h-120);
+ if(districts.some(d=>Math.hypot(px-d.x,py-d.y)<d.r*0.55)&&rnd()<0.75)continue;
+ trees.push({x:px,y:py,s:rr(0.7,1.5),t:rnd()});}
+const roofCols=["#c8553d","#d97b4f","#8a5a44","#b03a2e","#e0a458","#7a6a53"];
+for(const d of districts.slice(0,2))for(let i=0;i<34;i++){const a=rnd()*6.28,r=Math.sqrt(rnd())*d.r*0.8;
+ houses.push({x:d.x+Math.cos(a)*r,y:d.y+Math.sin(a)*r*0.72,w:rr(46,86),h:rr(38,64),c:pick(roofCols),rot:pick([0,0,Math.PI/2])});}
+for(let i=0;i<26;i++)houses.push({x:rr(2000,2900),y:rr(1800,2300),w:rr(50,90),h:rr(40,66),c:pick(roofCols),rot:0});
+for(let i=0;i<160;i++)rocks.push({x:rr(80,WORLD.w-80),y:rr(80,WORLD.h-80),s:rr(6,22)});
+for(let i=0;i<40;i++)shards.push({x:rr(200,WORLD.w-200),y:rr(200,WORLD.h-200),got:false,ph:rnd()*6.28});
+for(const rd of roads)for(let i=0;i<rd.length-1;i++){const[a,b]=[rd[i],rd[i+1]],n=Math.floor(Math.hypot(b[0]-a[0],b[1]-a[1])/170);
+ for(let j=0;j<=n;j++)lamps.push({x:a[0]+(b[0]-a[0])*j/Math.max(n,1)+26,y:a[1]+(b[1]-a[1])*j/Math.max(n,1)-26});}
+// actors
+const player={x:900,y:1980,vx:0,vy:0,dir:0,speed:0,inCar:null,coins:25,stam:1};
+const cars=[];const carCols=["#d64541","#2e86c1","#f1c40f","#27ae60","#e67e22","#8e6cc8","#ecf0f1"];
+for(let i=0;i<14;i++){const rd=pick(roads),seg=Math.floor(rnd()*(rd.length-1));
+ cars.push({x:rd[seg][0]+rr(-60,60),y:rd[seg][1]+rr(-40,40),dir:rnd()*6.28,speed:0,c:pick(carCols),parked:i>4,rd,seg,t:rnd()});}
+const npcs=[];for(let i=0;i<46;i++){const d=pick(districts);
+ npcs.push({x:d.x+rr(-d.r,d.r)*0.7,y:d.y+rr(-d.r,d.r)*0.5,dir:rnd()*6.28,sp:rr(18,42),c:pick(carCols),ph:rnd()*6.28,home:d});}
+let questIdx=0,carrying=false,msg="",msgT=0,dayT=0.32,mapOpen=false,finished=false,started=Date.now();
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+ if(e.key.toLowerCase()==='m')mapOpen=!mapOpen;
+ if(e.key.toLowerCase()==='e')interact();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function toast(s){msg=s;msgT=4.5}
+function objective(){if(finished)return null;const q=quests[questIdx];return carrying?lm(q.to):lm(q.from)}
+function interact(){
+ if(player.inCar){const c=player.inCar;player.inCar=null;player.x=c.x+44;player.y=c.y;toast("You step out onto the road.");return}
+ const near=cars.find(c=>dist(c,player)<70);
+ if(near){player.inCar=near;near.parked=false;toast("Driving — W/S throttle, A/D steer, E to get out.");return}
+ const o=objective();if(o&&dist(o,player)<95){const q=quests[questIdx];
+  if(!carrying){carrying=true;toast("Picked up "+q.item+". Take it to "+q.to+".")}
+  else{carrying=false;player.coins+=q.pay;questIdx++;
+   if(questIdx>=quests.length){finished=true;toast("The ferry sails at dawn. Solmere is yours — free roam!")}
+   else toast("Delivered! +"+q.pay+" coins. Next: "+quests[questIdx].from+".")}}
+}
+// scene presets for screenshots / demo
+const scene=new URLSearchParams(location.search).get('scene');
+if(scene==='drive'){player.x=2320;player.y=1835;const c=cars[0];c.x=player.x;c.y=player.y;c.dir=-0.42;c.speed=210;player.inCar=c;player.speed=210;questIdx=2;carrying=true;dayT=0.42}
+if(scene==='map'){mapOpen=true;questIdx=3;carrying=true;player.x=2350;player.y=820;dayT=0.5}
+if(scene==='night'){player.x=3050;player.y=1220;questIdx=3;carrying=true;dayT=0.93}
+if(scene==='town'){player.x=1120;player.y=1210;questIdx=1;carrying=false;dayT=0.36}
+let last=performance.now();
+function step(now){const dt=Math.min(0.05,(now-last)/1000);last=now;update(dt);draw();requestAnimationFrame(step)}
+function update(dt){
+ if(scene){if(msgT>0)msgT-=dt;return}
+ dayT=(dayT+dt/240)%1; if(msgT>0)msgT-=dt;
+ const up=keys['w']||keys['arrowup'],dn=keys['s']||keys['arrowdown'],lf=keys['a']||keys['arrowleft'],rt=keys['d']||keys['arrowright'];
+ if(player.inCar){const c=player.inCar;
+  if(up)c.speed+=340*dt; if(dn)c.speed-=260*dt; c.speed*=Math.pow(0.35,dt); c.speed=clamp(c.speed,-160,460);
+  if(Math.abs(c.speed)>8)c.dir+=((lf?-1:0)+(rt?1:0))*1.9*dt*Math.sign(c.speed);
+  c.x=clamp(c.x+Math.cos(c.dir)*c.speed*dt,90,WORLD.w-90);c.y=clamp(c.y+Math.sin(c.dir)*c.speed*dt,90,WORLD.h-90);
+  player.x=c.x;player.y=c.y;player.dir=c.dir;player.speed=Math.abs(c.speed);
+ }else{let mx=(rt?1:0)-(lf?1:0),my=(dn?1:0)-(up?1:0);const m=Math.hypot(mx,my);
+  const sprint=(keys['shift'])&&player.stam>0.02;player.stam=clamp(player.stam+(sprint&&m?-0.25:0.14)*dt,0,1);
+  const sp=sprint?330:195;player.speed=m?sp:0;
+  if(m){player.dir=Math.atan2(my,mx);player.x=clamp(player.x+mx/m*sp*dt,90,WORLD.w-90);player.y=clamp(player.y+my/m*sp*dt,90,WORLD.h-90)}}
+ for(const c of cars){if(c===player.inCar||c.parked)continue;
+  const a=c.rd[c.seg],b=c.rd[c.seg+1];if(!b){c.seg=0;continue}
+  c.t+=dt*0.028;if(c.t>1){c.t=0;c.seg=(c.seg+1)%(c.rd.length-1)}
+  const nx=a[0]+(b[0]-a[0])*c.t,ny=a[1]+(b[1]-a[1])*c.t;
+  c.dir=Math.atan2(ny-c.y,nx-c.x);c.x=nx;c.y=ny}
+ for(const n of npcs){n.ph+=dt*7;if(rnd()<0.004)n.dir=rnd()*6.28;
+  n.x+=Math.cos(n.dir)*n.sp*dt;n.y+=Math.sin(n.dir)*n.sp*dt;
+  if(Math.hypot(n.x-n.home.x,n.y-n.home.y)>n.home.r)n.dir=Math.atan2(n.home.y-n.y,n.home.x-n.x)}
+ for(const s of shards)if(!s.got&&dist(s,player)<42){s.got=true;player.coins+=5;toast("Sun shard +5 coins")}
+}
+// ---------- drawing ----------
+function rr2(px,py,w,h,r){x.beginPath();x.roundRect(px,py,w,h,r)}
+function draw(){
+ const camX=clamp(player.x-W/2,0,WORLD.w-W),camY=clamp(player.y-H/2,0,WORLD.h-H);
+ const daylight=clamp(Math.sin((dayT-0.25)*Math.PI*2)*0.75+0.55,0.08,1);
+ // sea
+ const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,"#175d7d");g.addColorStop(1,"#0d3d5c");
+ x.fillStyle=g;x.fillRect(0,0,W,H);
+ x.strokeStyle="rgba(255,255,255,0.13)";x.lineWidth=2;
+ for(let i=0;i<26;i++){const wy=((i*137+performance.now()/28)%(H+60))-30;x.beginPath();
+  for(let px=0;px<=W;px+=80)x.lineTo(px,wy+Math.sin(px/90+i)*5);x.stroke()}
+ x.save();x.translate(-camX,-camY);
+ // island
+ x.fillStyle="#e7d29a";rr2(60,60,WORLD.w-120,WORLD.h-120,240);x.fill();
+ x.fillStyle="#79b364";rr2(120,120,WORLD.w-240,WORLD.h-240,200);x.fill();
+ for(const d of districts){x.fillStyle=d.c+"33";x.beginPath();x.ellipse(d.x,d.y,d.r,d.r*0.72,0,0,6.29);x.fill()}
+ // fields / solar
+ x.fillStyle="#5d9c59";for(let i=0;i<8;i++)x.fillRect(1980+i*105,560,92,300);
+ x.fillStyle="#274b73";for(let r2=0;r2<5;r2++)for(let i=0;i<9;i++){x.save();x.translate(2030+i*82,600+r2*56);x.rotate(-0.35);x.fillRect(-32,-17,64,34);
+  x.strokeStyle="#7fb2e0";x.strokeRect(-32,-17,64,34);x.restore()}
+ // quarry
+ x.fillStyle="#c98a5a";x.beginPath();x.ellipse(2480,2070,330,210,0,0,6.29);x.fill();
+ x.strokeStyle="#a96f42";for(let i=1;i<5;i++){x.beginPath();x.ellipse(2480,2070,330-i*58,210-i*38,0,0,6.29);x.stroke()}
+ // roads
+ for(const rd of roads){x.lineJoin="round";x.lineCap="round";
+  x.strokeStyle="#8d8578";x.lineWidth=54;path(rd);x.stroke();
+  x.strokeStyle="#5b564d";x.lineWidth=44;path(rd);x.stroke();
+  x.strokeStyle="#f5d76e";x.lineWidth=3;x.setLineDash([26,30]);path(rd);x.stroke();x.setLineDash([])}
+ // houses
+ for(const h of houses){x.save();x.translate(h.x,h.y);x.rotate(h.rot);
+  x.fillStyle="rgba(0,0,0,0.22)";x.fillRect(-h.w/2+6,-h.h/2+8,h.w,h.h);
+  x.fillStyle="#f3e5cf";x.fillRect(-h.w/2,-h.h/2,h.w,h.h);
+  x.fillStyle=h.c;x.fillRect(-h.w/2+4,-h.h/2+4,h.w-8,h.h-8);
+  x.strokeStyle="rgba(0,0,0,0.3)";x.lineWidth=3;x.beginPath();x.moveTo(-h.w/2+4,0);x.lineTo(h.w/2-4,0);x.stroke();
+  x.fillStyle="rgba(255,255,255,0.18)";x.fillRect(-h.w/2+4,-h.h/2+4,h.w-8,(h.h-8)/2);x.restore()}
+ for(const r2 of rocks){x.fillStyle="#9a958c";x.beginPath();x.ellipse(r2.x,r2.y,r2.s,r2.s*0.7,0.4,0,6.29);x.fill()}
+ for(const t of trees){x.fillStyle="rgba(0,0,0,0.18)";x.beginPath();x.ellipse(t.x+7,t.y+9,17*t.s,9*t.s,0,0,6.29);x.fill();
+  x.fillStyle=t.t<0.5?"#2f7d46":"#3f9a55";x.beginPath();x.arc(t.x,t.y,17*t.s,0,6.29);x.fill();
+  x.fillStyle="#57b96e";x.beginPath();x.arc(t.x-5*t.s,t.y-6*t.s,10*t.s,0,6.29);x.fill()}
+ for(const s of shards){if(s.got)continue;const bob=Math.sin(performance.now()/400+s.ph)*4;
+  x.fillStyle="#ffd93b";x.save();x.translate(s.x,s.y+bob);x.rotate(0.78);x.fillRect(-8,-8,16,16);
+  x.strokeStyle="#fff3b0";x.lineWidth=2;x.strokeRect(-8,-8,16,16);x.restore()}
+ for(const l of landmarks)drawLandmark(l);
+ for(const n of npcs)drawPerson(n.x,n.y,n.dir,n.c,n.ph,false);
+ for(const c of cars)drawCar(c);
+ if(!player.inCar)drawPerson(player.x,player.y,player.dir,"#ffd93b",performance.now()/90,true);
+ // objective beacon + route
+ const o=objective();
+ if(o){x.strokeStyle="rgba(255,217,59,0.85)";x.lineWidth=4;x.setLineDash([14,16]);x.lineDashOffset=-performance.now()/40;
+  x.beginPath();x.moveTo(player.x,player.y);
+  x.quadraticCurveTo((player.x+o.x)/2,(player.y+o.y)/2-160,o.x,o.y);x.stroke();x.setLineDash([]);
+  const pu=1+Math.sin(performance.now()/300)*0.18;
+  x.strokeStyle="#ffd93b";x.lineWidth=5;x.beginPath();x.arc(o.x,o.y,44*pu,0,6.29);x.stroke();
+  x.fillStyle="#ffd93b";x.beginPath();x.moveTo(o.x,o.y-118);x.lineTo(o.x-17,o.y-148);x.lineTo(o.x+17,o.y-148);x.closePath();x.fill()}
+ x.restore();
+ // night shade
+ if(daylight<0.55){x.fillStyle=`rgba(8,16,48,${(1-daylight)*0.62})`;x.fillRect(0,0,W,H);
+  x.save();x.translate(-camX,-camY);
+  for(const l of lamps){const lg=x.createRadialGradient(l.x,l.y,2,l.x,l.y,86);
+   lg.addColorStop(0,"rgba(255,214,120,0.75)");lg.addColorStop(1,"rgba(255,214,120,0)");
+   x.fillStyle=lg;x.beginPath();x.arc(l.x,l.y,86,0,6.29);x.fill();
+   x.fillStyle="#ffe9a8";x.beginPath();x.arc(l.x,l.y,4,0,6.29);x.fill()}
+  const lh=lm("Solmere Lighthouse"),ang=performance.now()/1600;
+  const bg=x.createLinearGradient(lh.x,lh.y,lh.x+Math.cos(ang)*720,lh.y+Math.sin(ang)*720);
+  bg.addColorStop(0,"rgba(255,240,170,0.5)");bg.addColorStop(1,"rgba(255,240,170,0)");
+  x.fillStyle=bg;x.beginPath();x.moveTo(lh.x,lh.y);
+  x.lineTo(lh.x+Math.cos(ang-0.09)*720,lh.y+Math.sin(ang-0.09)*720);
+  x.lineTo(lh.x+Math.cos(ang+0.09)*720,lh.y+Math.sin(ang+0.09)*720);x.closePath();x.fill();
+  x.restore()}
+ drawHUD(camX,camY,daylight);
+ if(mapOpen)drawMap();
+}
+function path(rd){x.beginPath();x.moveTo(rd[0][0],rd[0][1]);for(let i=1;i<rd.length;i++)x.lineTo(rd[i][0],rd[i][1])}
+function drawPerson(px,py,dir,c,ph,hero){
+ x.save();x.translate(px,py);
+ x.fillStyle="rgba(0,0,0,0.25)";x.beginPath();x.ellipse(3,12,13,6,0,0,6.29);x.fill();
+ const sw=Math.sin(ph)*6;
+ x.strokeStyle="#33404f";x.lineWidth=6;x.lineCap="round";
+ x.beginPath();x.moveTo(0,2);x.lineTo(sw,15);x.moveTo(0,2);x.lineTo(-sw,15);x.stroke();
+ x.fillStyle=c;rr2(-10,-16,20,22,8);x.fill();
+ x.strokeStyle=c;x.lineWidth=6;x.beginPath();x.moveTo(-9,-8);x.lineTo(-14,-8-sw*0.7);x.moveTo(9,-8);x.lineTo(14,-8+sw*0.7);x.stroke();
+ x.fillStyle="#f2c49b";x.beginPath();x.arc(0,-24,9,0,6.29);x.fill();
+ x.fillStyle=hero?"#c0392b":"#4a3728";x.beginPath();x.arc(0,-27,9,Math.PI,6.29);x.fill();
+ if(hero){x.strokeStyle="#fff";x.lineWidth=2.5;x.beginPath();x.arc(0,-8,24+Math.sin(performance.now()/350)*3,0,6.29);x.stroke()}
+ x.restore()}
+function drawCar(c){x.save();x.translate(c.x,c.y);x.rotate(c.dir);
+ x.fillStyle="rgba(0,0,0,0.28)";rr2(-34,-15,72,36,12);x.fill();
+ x.fillStyle=c.c;rr2(-38,-20,76,40,13);x.fill();
+ x.fillStyle="#20303e";rr2(-16,-16,34,32,8);x.fill();
+ x.fillStyle="rgba(170,220,255,0.85)";rr2(-12,-13,12,26,5);x.fill();rr2(4,-13,10,26,5);x.fill();
+ x.fillStyle="#1c1c1c";for(const[wx,wy]of[[-24,-21],[24,-21],[-24,15],[24,15]])x.fillRect(wx,wy,15,7);
+ x.fillStyle="#fff6bf";x.beginPath();x.arc(38,-12,4.5,0,6.29);x.arc(38,12,4.5,0,6.29);x.fill();
+ x.fillStyle="#ff5544";x.beginPath();x.arc(-38,-12,4,0,6.29);x.arc(-38,12,4,0,6.29);x.fill();
+ x.restore()}
+function drawLandmark(l){x.save();x.translate(l.x,l.y);
+ x.fillStyle="rgba(0,0,0,0.22)";x.beginPath();x.ellipse(8,16,44,15,0,0,6.29);x.fill();
+ if(l.k==="tower"||l.k==="light"){const hgt=l.k==="light"?150:118;
+  for(let i=0;i<5;i++){x.fillStyle=i%2?"#f4f1e8":"#c0392b";const wdt=44-i*4;
+   x.fillRect(-wdt/2,-hgt+i*(hgt/5),wdt,hgt/5)}
+  x.fillStyle="#2c3e50";x.beginPath();x.moveTo(-30,-hgt);x.lineTo(0,-hgt-34);x.lineTo(30,-hgt);x.closePath();x.fill();
+  x.fillStyle="#ffe9a8";x.beginPath();x.arc(0,-hgt+16,11,0,6.29);x.fill();
+  x.strokeStyle="#2c3e50";x.lineWidth=3;x.beginPath();x.moveTo(0,-hgt+16);x.lineTo(7,-hgt+9);x.moveTo(0,-hgt+16);x.lineTo(-4,-hgt+24);x.stroke()}
+ else if(l.k==="mill"){x.fillStyle="#e8dcc3";x.beginPath();x.moveTo(-30,20);x.lineTo(-16,-78);x.lineTo(16,-78);x.lineTo(30,20);x.closePath();x.fill();
+  x.fillStyle="#8a5a44";x.beginPath();x.moveTo(-22,-78);x.lineTo(0,-104);x.lineTo(22,-78);x.closePath();x.fill();
+  x.save();x.translate(0,-72);x.rotate(performance.now()/2400);
+  x.fillStyle="#f7f2e2";for(let i=0;i<4;i++){x.rotate(Math.PI/2);x.fillRect(-5,-86,26,80)}x.restore()}
+ else if(l.k==="crane"){x.strokeStyle="#e67e22";x.lineWidth=9;x.lineCap="round";
+  x.beginPath();x.moveTo(-26,24);x.lineTo(-26,-104);x.lineTo(92,-104);x.moveTo(-26,-104);x.lineTo(40,24);x.stroke();
+  x.lineWidth=3;x.strokeStyle="#555";x.beginPath();x.moveTo(72,-104);x.lineTo(72,-46);x.stroke();
+  x.fillStyle="#b8552f";x.fillRect(50,-46,44,30)}
+ else if(l.k==="solar"){x.fillStyle="#274b73";for(let i=-1;i<2;i++){x.save();x.translate(i*58,0);x.rotate(-0.35);
+   x.fillRect(-44,-24,88,48);x.strokeStyle="#7fb2e0";x.strokeRect(-44,-24,88,48);x.restore()}}
+ else if(l.k==="dome"){x.fillStyle="rgba(170,230,220,0.85)";x.beginPath();x.arc(0,22,66,Math.PI,6.29);x.fill();
+  x.strokeStyle="#3f8f7a";x.lineWidth=3;for(let i=-2;i<3;i++){x.beginPath();x.moveTo(i*28,22);x.quadraticCurveTo(i*20,-34,0,-44);x.stroke()}
+  x.fillStyle="#2f7d46";x.beginPath();x.arc(-18,6,20,0,6.29);x.arc(20,2,24,0,6.29);x.fill()}
+ else if(l.k==="mast"){x.strokeStyle="#5d6d7e";x.lineWidth=6;x.beginPath();
+  x.moveTo(-26,24);x.lineTo(0,-128);x.lineTo(26,24);x.moveTo(-16,-40);x.lineTo(16,-40);x.moveTo(-9,-84);x.lineTo(9,-84);x.stroke();
+  x.fillStyle=Math.sin(performance.now()/400)>0?"#ff4444":"#7a1f1f";x.beginPath();x.arc(0,-134,7,0,6.29);x.fill()}
+ else{ // market / hall / pier / look
+  x.fillStyle="#f3e5cf";x.fillRect(-58,-34,116,62);
+  x.fillStyle=l.k==="market"?"#27ae60":"#c8553d";x.beginPath();x.moveTo(-66,-34);x.lineTo(0,-72);x.lineTo(66,-34);x.closePath();x.fill();
+  x.fillStyle="#7a4a2b";x.fillRect(-13,-6,26,34);
+  x.fillStyle="#ffe9a8";for(const wx of[-42,30])x.fillRect(wx,-22,20,20);
+  if(l.k==="market"){for(let i=0;i<5;i++){x.fillStyle=pick(["#e74c3c","#f39c12","#27ae60","#e67e22","#9b59b6"]);
+   x.beginPath();x.arc(-44+i*22,38,9,0,6.29);x.fill()}}}
+ x.restore();
+ // name plate
+ x.font="bold 21px Georgia";const tw=x.measureText(l.name).width;
+ x.fillStyle="rgba(10,30,45,0.78)";rr2(l.x-tw/2-12,l.y+34,tw+24,30,8);x.fill();
+ x.fillStyle="#fff";x.textAlign="center";x.fillText(l.name,l.x,l.y+56)}
+function panel(px,py,w,h){x.fillStyle="rgba(9,28,42,0.82)";rr2(px,py,w,h,14);x.fill();
+ x.strokeStyle="rgba(255,217,59,0.55)";x.lineWidth=2;x.stroke()}
+function drawHUD(camX,camY,daylight){
+ panel(24,22,430,104);
+ x.textAlign="left";x.fillStyle="#ffd93b";x.font="bold 34px Georgia";x.fillText("SOLMERE",44,62);
+ x.fillStyle="#dceef7";x.font="19px Georgia";x.fillText("Isle of the Long Light",44,90);
+ x.fillStyle="#ffd93b";x.font="bold 26px Georgia";x.textAlign="right";x.fillText("● "+player.coins,434,62);
+ const hh=Math.floor(dayT*24),mm=Math.floor((dayT*24-hh)*60);
+ x.fillStyle="#dceef7";x.font="20px Georgia";
+ x.fillText((daylight>0.45?"☀ ":"☾ ")+String(hh).padStart(2,'0')+":"+String(mm).padStart(2,'0'),434,92);
+ // quest tracker
+ panel(24,140,430,118);x.textAlign="left";
+ x.fillStyle="#ffd93b";x.font="bold 19px Georgia";
+ x.fillText(finished?"FREE ROAM":"QUEST "+(questIdx+1)+" / "+quests.length+" — THE DAWN FERRY",44,170);
+ x.fillStyle="#fff";x.font="21px Georgia";
+ const q=quests[Math.min(questIdx,quests.length-1)],o=objective();
+ const lines=finished?["Every delivery made. The island","is yours to cross, on foot or by car."]
+  :carrying?["Carry "+q.item,"to "+q.to+"  ·  reward "+q.pay+" coins"]
+  :["Go to "+q.from+" and pick up",q.item];
+ x.fillText(lines[0],44,202);x.fillText(lines[1],44,230);
+ if(o){const d=Math.round(dist(o,player));x.fillStyle="#ffd93b";x.font="bold 20px Georgia";
+  x.fillText("◆ "+o.name+" — "+d+" m",44,252)}
+ // district banner
+ const dcur=districts.find(d=>Math.hypot(player.x-d.x,player.y-d.y)<d.r);
+ if(dcur){x.textAlign="center";x.fillStyle="rgba(9,28,42,0.55)";rr2(W/2-190,26,380,52,12);x.fill();
+  x.fillStyle="#fff";x.font="bold 30px Georgia";x.fillText(dcur.name,W/2,62)}
+ // controls + status
+ panel(24,H-92,560,68);x.textAlign="left";x.fillStyle="#dceef7";x.font="19px Georgia";
+ x.fillText(player.inCar?"W/S drive · A/D steer · E get out · M map":"WASD walk · Shift sprint · E drive / talk · M map",44,H-58);
+ x.fillStyle="#33404f";rr2(44,H-46,220,12,6);x.fill();
+ x.fillStyle="#57b96e";rr2(44,H-46,220*player.stam,12,6);x.fill();
+ x.fillStyle="#dceef7";x.font="17px Georgia";x.fillText("stamina",274,H-35);
+ if(player.inCar){x.textAlign="right";x.fillStyle="#ffd93b";x.font="bold 40px Georgia";
+  x.fillText(Math.round(player.speed*0.36)+" km/h",W-330,H-42)}
+ if(msgT>0){x.textAlign="center";x.font="bold 25px Georgia";const tw=x.measureText(msg).width;
+  x.fillStyle="rgba(9,28,42,0.88)";rr2(W/2-tw/2-22,H-168,tw+44,50,12);x.fill();
+  x.fillStyle="#fff";x.fillText(msg,W/2,H-135)}
+ drawMinimap();
+}
+function drawMinimap(){
+ const mx=W-306,my=H-306,ms=282,sx=ms/WORLD.w,sy=ms/WORLD.h;
+ panel(mx-8,my-8,ms+16,ms+16);
+ x.save();rr2(mx,my,ms,ms,10);x.clip();
+ x.fillStyle="#175d7d";x.fillRect(mx,my,ms,ms);
+ x.fillStyle="#79b364";rr2(mx+6,my+6,ms-12,ms-12,26);x.fill();
+ x.strokeStyle="#5b564d";x.lineWidth=4;
+ for(const rd of roads){x.beginPath();rd.forEach((p,i)=>i?x.lineTo(mx+p[0]*sx,my+p[1]*sy):x.moveTo(mx+p[0]*sx,my+p[1]*sy));x.stroke()}
+ for(const d of districts){x.fillStyle=d.c;x.beginPath();x.arc(mx+d.x*sx,my+d.y*sy,6,0,6.29);x.fill()}
+ const o=objective();
+ if(o){x.strokeStyle="#ffd93b";x.lineWidth=3;x.setLineDash([6,6]);x.beginPath();
+  x.moveTo(mx+player.x*sx,my+player.y*sy);x.lineTo(mx+o.x*sx,my+o.y*sy);x.stroke();x.setLineDash([]);
+  x.fillStyle="#ffd93b";x.beginPath();x.arc(mx+o.x*sx,my+o.y*sy,8+Math.sin(performance.now()/300)*2,0,6.29);x.fill()}
+ x.save();x.translate(mx+player.x*sx,my+player.y*sy);x.rotate(player.dir);
+ x.fillStyle="#fff";x.beginPath();x.moveTo(11,0);x.lineTo(-8,-7);x.lineTo(-8,7);x.closePath();x.fill();x.restore();
+ x.restore();
+ x.fillStyle="#fff";x.font="bold 17px Georgia";x.textAlign="left";x.fillText("ISLE MAP · M",mx+4,my-16)}
+function drawMap(){
+ x.fillStyle="rgba(6,20,32,0.88)";x.fillRect(0,0,W,H);
+ const mx=170,my=90,mw=980,mh=mw*WORLD.h/WORLD.w,sx=mw/WORLD.w,sy=mh/WORLD.h;
+ x.fillStyle="#175d7d";rr2(mx-14,my-14,mw+28,mh+28,22);x.fill();
+ x.fillStyle="#79b364";rr2(mx+10,my+10,mw-20,mh-20,60);x.fill();
+ x.strokeStyle="#5b564d";x.lineWidth=7;x.lineJoin="round";
+ for(const rd of roads){x.beginPath();rd.forEach((p,i)=>i?x.lineTo(mx+p[0]*sx,my+p[1]*sy):x.moveTo(mx+p[0]*sx,my+p[1]*sy));x.stroke()}
+ for(const d of districts){x.fillStyle=d.c;x.beginPath();x.arc(mx+d.x*sx,my+d.y*sy,10,0,6.29);x.fill();
+  x.fillStyle="#123";x.font="bold 22px Georgia";x.textAlign="center";x.fillText(d.name,mx+d.x*sx,my+d.y*sy-18)}
+ for(const l of landmarks){x.fillStyle="#fff";x.beginPath();x.arc(mx+l.x*sx,my+l.y*sy,5,0,6.29);x.fill();
+  x.fillStyle="#123";x.font="17px Georgia";x.fillText(l.name,mx+l.x*sx,my+l.y*sy+24)}
+ const o=objective();
+ if(o){x.strokeStyle="#ffd93b";x.lineWidth=5;x.setLineDash([12,12]);x.beginPath();
+  x.moveTo(mx+player.x*sx,my+player.y*sy);x.lineTo(mx+o.x*sx,my+o.y*sy);x.stroke();x.setLineDash([]);
+  x.fillStyle="#ffd93b";x.beginPath();x.arc(mx+o.x*sx,my+o.y*sy,14,0,6.29);x.fill()}
+ x.save();x.translate(mx+player.x*sx,my+player.y*sy);x.rotate(player.dir);
+ x.fillStyle="#c0392b";x.beginPath();x.moveTo(18,0);x.lineTo(-12,-11);x.lineTo(-12,11);x.closePath();x.fill();x.restore();
+ // side legend
+ panel(1200,90,360,640);x.textAlign="left";x.fillStyle="#ffd93b";x.font="bold 30px Georgia";
+ x.fillText("SOLMERE",1230,140);x.fillStyle="#fff";x.font="20px Georgia";
+ const rows=["6 districts, one island","12 landmarks to discover","5-link dawn-ferry quest chain","Walk it, or take any car","40 sun shards hidden island-wide","","◆ gold marker = objective","— dashed line = your route","▲ red arrow = you","","M — close map","E — drive / pick up / deliver"];
+ rows.forEach((r2,i)=>x.fillText(r2,1230,190+i*36));
+ x.fillStyle="#ffd93b";x.font="bold 22px Georgia";
+ x.fillText(finished?"Quest chain complete":"Quest "+(questIdx+1)+" of 5 — follow the gold route",1230,660)}
+requestAnimationFrame(step);
+</script></body></html>
