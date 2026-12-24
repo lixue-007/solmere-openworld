@@ -167,9 +167,9 @@ function draw(){
  // night shade
  if(daylight<0.55){x.fillStyle=`rgba(8,16,48,${(1-daylight)*0.62})`;x.fillRect(0,0,W,H);
   x.save();x.translate(-camX,-camY);
-  for(const l of lamps){const lg=x.createRadialGradient(l.x,l.y,2,l.x,l.y,86);
-   lg.addColorStop(0,"rgba(255,214,120,0.75)");lg.addColorStop(1,"rgba(255,214,120,0)");
-   x.fillStyle=lg;x.beginPath();x.arc(l.x,l.y,86,0,6.29);x.fill();
+  for(const l of lamps){const lg=x.createRadialGradient(l.x,l.y,2,l.x,l.y,52);
+   lg.addColorStop(0,"rgba(255,214,120,0.55)");lg.addColorStop(1,"rgba(255,214,120,0)");
+   x.fillStyle=lg;x.beginPath();x.arc(l.x,l.y,52,0,6.29);x.fill();
    x.fillStyle="#ffe9a8";x.beginPath();x.arc(l.x,l.y,4,0,6.29);x.fill()}
   const lh=lm("Solmere Lighthouse"),ang=performance.now()/1600;
   const bg=x.createLinearGradient(lh.x,lh.y,lh.x+Math.cos(ang)*720,lh.y+Math.sin(ang)*720);
@@ -303,9 +303,11 @@ function drawMap(){
  x.strokeStyle="#5b564d";x.lineWidth=7;x.lineJoin="round";
  for(const rd of roads){x.beginPath();rd.forEach((p,i)=>i?x.lineTo(mx+p[0]*sx,my+p[1]*sy):x.moveTo(mx+p[0]*sx,my+p[1]*sy));x.stroke()}
  for(const d of districts){x.fillStyle=d.c;x.beginPath();x.arc(mx+d.x*sx,my+d.y*sy,10,0,6.29);x.fill();
-  x.fillStyle="#123";x.font="bold 22px Georgia";x.textAlign="center";x.fillText(d.name,mx+d.x*sx,my+d.y*sy-18)}
+  x.font="bold 22px Georgia";x.textAlign="center";x.lineWidth=5;x.strokeStyle="rgba(240,248,230,0.85)";
+  x.strokeText(d.name,mx+d.x*sx,my+d.y*sy-36);x.fillStyle="#123";x.fillText(d.name,mx+d.x*sx,my+d.y*sy-36)}
  for(const l of landmarks){x.fillStyle="#fff";x.beginPath();x.arc(mx+l.x*sx,my+l.y*sy,5,0,6.29);x.fill();
-  x.fillStyle="#123";x.font="17px Georgia";x.fillText(l.name,mx+l.x*sx,my+l.y*sy+24)}
+  x.font="17px Georgia";x.lineWidth=4;x.strokeStyle="rgba(240,248,230,0.85)";
+  x.strokeText(l.name,mx+l.x*sx,my+l.y*sy+26);x.fillStyle="#123";x.fillText(l.name,mx+l.x*sx,my+l.y*sy+26)}
  const o=objective();
  if(o){x.strokeStyle="#ffd93b";x.lineWidth=5;x.setLineDash([12,12]);x.beginPath();
   x.moveTo(mx+player.x*sx,my+player.y*sy);x.lineTo(mx+o.x*sx,my+o.y*sy);x.stroke();x.setLineDash([]);
